@@ -170,6 +170,9 @@ class MainActivity : AppCompatActivity() {
         if (staysInside(uri)) {
             if (!isInstagram(host)) return false
             if (!isReelPath(uri.path.orEmpty())) return false
+            val from = view.url?.let(Uri::parse)
+            val fromChat = isInstagram(from?.host) && from?.path.orEmpty().startsWith("/direct/")
+            if (fromChat && SINGLE_REEL.matches(uri.path.orEmpty())) return false
             view.loadUrl(HOME)
             return true
         }
@@ -203,7 +206,8 @@ class MainActivity : AppCompatActivity() {
         val config = JSONObject()
             .put("hideReelsTab", true)
             .put("blockReels", true)
-            .put("allowDMReels", false) // true lets a reel sent in a DM open
+            .put("allowDMReels", true) // a reel sent in a chat opens...
+            .put("lockReelScroll", true) // ...but you can't swipe to the next one
             .put("hideExplore", false)
             .put("customCSS", "")
             .put("debug", false)
@@ -235,6 +239,7 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val HOME = "https://www.instagram.com/"
+        val SINGLE_REEL = Regex("^/reels?/[^/]+/?$")
         val REEL_PATH = Regex("^/(reels?|[^/]+/reels?)(/|$)")
     }
 }

@@ -86,6 +86,8 @@
   let allowed = null;      // a Reel opened on purpose from a DM
   let cooldownUntil = 0;
   let redirects = [];
+  // Where we were before this page, so a reel opened from a chat can be recognised.
+  let lastPath = (document.referrer && pathOf(document.referrer)) || '';
 
   document.addEventListener('click', (e) => {
     const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
@@ -104,6 +106,10 @@
 
   const guardRoute = () => {
     const p = norm(location.pathname);
+    if (cfg.allowDMReels && p !== lastPath && isSingleReel(p) && under(lastPath, '/direct')) {
+      allowed = { path: p, arrived: true, at: Date.now() };
+    }
+    lastPath = p;
     if (allowed) {
       if (p === allowed.path) allowed.arrived = true;
       else if (allowed.arrived || Date.now() - allowed.at > 5000) allowed = null;
@@ -118,6 +124,65 @@
     if (redirects.length > 2 || history.length <= 1) nav.replace('/');
     else nav.back();
   };
+
+  // ---- layer 4: a reel can be watched, but not swiped to the next one -------
+  const isTall = (v) => {
+    const r = v.getBoundingClientRect();
+    return r.height >= innerHeight * 0.5 && r.bottom > 0 && r.top < innerHeight;
+  };
+  const scrollerOf = (el) => {
+    for (; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+      if (/(auto|scroll)/.test(getComputedStyle(el).overflowY) &&
+          el.scrollHeight > el.clientHeight + 1) return el;
+    }
+    return null;
+  };
+  const inSnapPager = (v) => {
+    for (let el = v.parentElement; el; el = el.parentElement) {
+      if (/^(y|block|both)/.test(getComputedStyle(el).scrollSnapType || '')) return true;
+    }
+    return false;
+  };
+  const reelOpen = () => {
+    const p = norm(location.pathname);
+    if (isSingleReel(p)) return true;
+    const tall = Array.from(document.querySelectorAll('video')).filter(isTall);
+    // In a chat the viewer can open on top without the address changing.
+    return tall.length > 0 && (under(p, '/direct') || tall.some(inSnapPager));
+  };
+  // Comments and other lists without a video in them still scroll.
+  const mustLock = (target) => {
+    if (!cfg.lockReelScroll || !reelOpen()) return false;
+    const s = scrollerOf(target && target.nodeType === 1 ? target : null);
+    return !s || !!s.querySelector('video');
+  };
+  const stop = (e) => {
+    if (e.cancelable) e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  let touch = null;
+  const early = { capture: true, passive: false };
+  window.addEventListener('touchstart', (e) => {
+    const t = e.touches[0];
+    touch = e.touches.length === 1
+      ? { x: t.clientX, y: t.clientY, vertical: null, lock: mustLock(e.target) } : null;
+  }, early);
+  window.addEventListener('touchmove', (e) => {
+    if (!touch || !touch.lock || e.touches.length !== 1) return;
+    const dx = Math.abs(e.touches[0].clientX - touch.x);
+    const dy = Math.abs(e.touches[0].clientY - touch.y);
+    if (touch.vertical === null && dx + dy > 3) touch.vertical = dy >= dx;
+    if (touch.vertical) stop(e);
+  }, early);
+  window.addEventListener('pointermove', (e) => {
+    if (touch && touch.lock && touch.vertical) e.stopImmediatePropagation();
+  }, early);
+  window.addEventListener('wheel', (e) => { if (mustLock(e.target)) stop(e); }, early);
+  window.addEventListener('keydown', (e) => {
+    if (/^(ArrowUp|ArrowDown|PageUp|PageDown)$/.test(e.key) &&
+        !(e.target.closest && e.target.closest('input,textarea,[contenteditable]')) &&
+        mustLock(e.target)) stop(e);
+  }, early);
 
   // ---- wiring ---------------------------------------------------------------
   let timer = 0;
