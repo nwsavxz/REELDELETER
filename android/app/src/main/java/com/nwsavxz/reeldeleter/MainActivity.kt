@@ -6,9 +6,11 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -42,6 +44,11 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+
+        // Keep messages out of the recent-apps preview. Screenshots still work.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(false)
+        }
 
         webView = WebView(this)
         val root = FrameLayout(this)
@@ -85,6 +92,7 @@ class MainActivity : AppCompatActivity() {
             javaScriptEnabled = true
             domStorageEnabled = true
             allowFileAccess = false
+            allowContentAccess = false
             // Look like normal Chrome rather than an embedded web view.
             userAgentString = userAgentString.replace("; wv", "").replace("Version/4.0 ", "")
         }
@@ -106,9 +114,26 @@ class MainActivity : AppCompatActivity() {
             ): Boolean = request.isForMainFrame && handleNavigation(view, request.url)
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                // Form posts skip shouldOverrideUrlLoading, so check again here: with no
+                // address bar, a page from another site must never show inside the app.
+                val uri = url?.let(Uri::parse)
+                if (uri != null && uri.scheme != "about" && !staysInside(uri)) {
+                    view.stopLoading()
+                    view.loadUrl(HOME)
+                    return
+                }
                 if (!earlyInjection && isInstagram(url?.let(Uri::parse)?.host)) {
                     view.evaluateJavascript(script, null)
                 }
+            }
+
+            // Android can kill the page's process to free memory: rebuild, don't crash.
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: RenderProcessGoneDetail
+            ): Boolean {
+                recreate()
+                return true
             }
         }
 
@@ -142,14 +167,12 @@ class MainActivity : AppCompatActivity() {
             uri.getQueryParameter("u")?.let { openOutside(Uri.parse(it)) }
             return true
         }
-        if (isInstagram(host)) {
+        if (staysInside(uri)) {
+            if (!isInstagram(host)) return false
             if (!isReelPath(uri.path.orEmpty())) return false
             view.loadUrl(HOME)
             return true
         }
-        // Facebook pages stay inside, because some logins pass through them.
-        if (host == "facebook.com" || host?.endsWith(".facebook.com") == true) return false
-
         openOutside(uri)
         return true
     }
@@ -162,6 +185,13 @@ class MainActivity : AppCompatActivity() {
         } catch (e: ActivityNotFoundException) {
             // No browser installed: nothing to open it with.
         }
+    }
+
+    /** Encrypted Instagram pages only, plus Facebook because some logins pass through it. */
+    private fun staysInside(uri: Uri): Boolean {
+        val host = uri.host?.lowercase()
+        return uri.scheme?.lowercase() == "https" &&
+            (isInstagram(host) || host == "facebook.com" || host?.endsWith(".facebook.com") == true)
     }
 
     private fun isInstagram(host: String?) =
